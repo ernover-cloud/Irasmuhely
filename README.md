@@ -1,4 +1,4 @@
-# Írásműhely 2.20 – PWA
+# Írásműhely 2.22 – PWA
 
 Az eredeti 2.19-es Mac/iPad Írásműhely webes felületéből készült telepíthető változat.
 A forráscsomag nem tartalmazza a személyes születésnapi/évfordulós listát vagy az írásaidat.
@@ -6,7 +6,7 @@ A forráscsomag nem tartalmazza a személyes születésnapi/évfordulós listát
 ## Közzététel saját GitHub Pages címen
 1. Jelentkezz be a saját GitHub-fiókodba, és hozz létre egy új irasmuhely tárolót.
 2. A ZIP csomag **belsejében lévő fájlokat és mappákat** töltsd fel a main ágba.
-   Az index.html, sw.js, manifest.webmanifest, web-bridge.js, pwa.js, Media/, icons/, pdfjs/ és .nojekyll a gyökérben legyen.
+   Az index.html, sw.js, manifest.webmanifest, icloud-folder.js, web-bridge.js, pwa.js, Media/, icons/, pdfjs/ és .nojekyll a gyökérben legyen.
 3. Settings → Pages → Build and deployment → Deploy from a branch → main, /(root) → Save.
 4. Várd meg a GitHub Pages közzétételt, majd a megjelenő HTTPS-címet nyisd meg.
 5. FONTOS: a személyes naptár JSON-fájlját, írásaid ZIP-mentéseit vagy más privát fájljaidat soha ne töltsd fel a GitHubra.
@@ -26,7 +26,14 @@ Az import egyesít, nem cseréli le az egész könyvtárat. Első alkalommal tes
 A webkód: HTTPS-webtárhely. Az írások és mellékletek: az adott böngésző/webapp **IndexedDB** helyi adatbázisa.
 A személyes naptár: helyi böngészőtároló.
 A fájlmentés ZIP-exporttal működik, amit az iCloud Drive-ba menthetsz, majd kézzel importálhatsz másik eszközön.
-**Nincs automatikus iCloud-szinkronizálás.** A régi natív program nem látja automatikusan a PWA adatbázisát.
+**Új: közvetlen iCloud Drive-mappaszinkron Macen, a mappahozzáférést támogató böngészőben (például Chrome).** A szinkronizálás kétirányú a helyi böngészőtár és a kiválasztott, helyileg elérhető iCloud Drive-mappa között; az iCloud felhőfeltöltését a macOS kezeli. Nem biztosít automatikus hozzáférést az iPhone/iPad Safariban futó webalkalmazásnak. A fájlok csak a felhasználó által engedélyezett mappába kerülnek, a GitHubra nem.
+
+### iCloud Drive-mappa kapcsolása Macen
+1. A Finderben készíts teljes biztonsági másolatot a meglévő `Irasmuhely-adatok-v1` mappáról, minden mellékletével; első próbához használj egy másolati könyvtárat. Ha már vannak böngészős írásaid, készíts azokból is ZIP-mentést.
+2. A Chrome-ban nyisd meg a webalkalmazást, majd a láblécben az „iCloud: nincs kapcsolva” gombot (Könyvtár és biztonsági mentések).
+3. Válaszd az iCloud Drive-mappa összekapcsolását és a Finder-fájlválasztóban pontosan az `Irasmuhely-adatok-v1` nevű mappát – ne a teljes iCloud Drive-ot. Adj írási/olvasási engedélyt és erősítsd meg a kétirányú egyesítést. Azonos rev-azonosító eltérő tartalmánál megáll a szinkronizálás, nincs felülírás. Meglévő fájlok nem törlődnek; minden új revízió új fájl. A mellékletek az eredeti Mellekletek mappába kerülnek. A natív app által képzett `.slides.pdf` segédfájlokat nem módosítjuk.
+4. A Finderben ellenőrizd a letöltésre váró iCloud-fájlokat (lehetőség szerint tartsd letöltve a könyvtárat). A lábléc „mappa naprakész” állapota a helyi mappa ellenőrzését jelzi, nem a felhőfeltöltés igazolását. A webalkalmazás mentés után és nyitva tartott állapotban időszakosan ellenőriz; a böngésző kérheti a jogosultság újbóli jóváhagyását. A kapcsolat a menüből megszüntethető, törlés nélkül.
+5. A személyes ismétlődő naptárlista továbbra is helyi, külön JSON/ZIP-mentéssel vihető át. iPhone/iPad webalkalmazásban továbbra is ZIP-import szükséges, amíg közös webes háttértár nincs. A Mac mappaszinkron működését valódi iCloud Drive-mappával kell tesztelni, a szinkron algoritmus próbaállományokon ellenőrzött.
 Rendszeresen készíts teljes mentést; böngészőadatok törlése, tárhelytisztítás vagy URL-váltás adatvesztést okozhat.
 A PWA telepítése és a Safari ugyanazon címe iOS-en esetleg külön tárolóként működik, ezért az adatokat a telepített webappba importáld.
 
@@ -44,3 +51,5 @@ Nem kell újratelepíteni a főképernyő ikonját. Az IndexedDB-könyvtár nem 
 - A teljes böngészős és fizikai iOS-teszt még hátravan. A JavaScript szintaktikai ellenőrzés és a fájlhivatkozások ellenőrzése megtörtént.
 
 A JSZip és PDF.js licences fájljai a megfelelő mappákban találhatók.
+
+A mappaszinkron tesztje szintetikus fájlkezelőkkel: `node tests/folder-sync.test.js`. Ez nem helyettesíti a valódi Mac/iCloud Drive-próbát.

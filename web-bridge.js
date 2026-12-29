@@ -1,4 +1,4 @@
-/* Browser adapter for the existing Írásműhely 2.19 editor. No server/API upload. */
+/* Browser adapter. Optional macOS/desktop folder sync; no server/API upload. */
 (() => {
   'use strict';
   const LIB = 'Helyi Írásműhely-könyvtár', NAME='irasmuhely-web-v1';
@@ -20,12 +20,50 @@
     const names=Object.keys(entries);if(!names.length){resolve();return}
     const tx=db.transaction(names,'readwrite');tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('A mentés megszakadt.'));for(const n of names)for(const item of entries[n])tx.objectStore(n).put(item)
   })}
+  const folderSupported = typeof window.showDirectoryPicker==='function' && !!window.IrasmuhelyFolderSync;
+  const folderButton=document.getElementById('icloudFolder');
+  let folderHandle=null, folderEngine=null, folderDB, folderJob=null, folderTimer=0, lastFolderSync=0, folderLabel='iCloud: nincs kapcsolva', folderDetail='';
+  function folderStatus(label,detail='') {folderLabel=label;folderDetail=detail;if(folderButton){folderButton.hidden=!folderSupported;folderButton.textContent=label;folderButton.title=detail||'iCloud Drive-mappa beállítása';}}
+  function settingsDB(){return folderDB ||= new Promise((resolve,reject)=>{const r=indexedDB.open('irasmuhely-folder-connection-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('settings');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('A mappakapcsolat tárolása blokkolva van.'));});}
+  async function loadHandle(){const db=await settingsDB();return new Promise((resolve,reject)=>{const r=db.transaction('settings').objectStore('settings').get('folder');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+  async function persistHandle(handle){const db=await settingsDB();return new Promise((resolve,reject)=>{const tx=db.transaction('settings','readwrite');if(handle)tx.objectStore('settings').put(handle,'folder');else tx.objectStore('settings').delete('folder');tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('A mappakapcsolat mentése megszakadt.'));});}
+  function useHandle(handle){folderHandle=handle;folderEngine=handle?window.IrasmuhelyFolderSync.makeSync({validRecord,extensions,mimetype}):null;lastFolderSync=0;}
+  async function syncFolder(force=false){
+    if(!folderHandle)return null;if(folderJob)return folderJob;
+    if(!force&&Date.now()-lastFolderSync<20000)return null;
+    const handle=folderHandle,engine=folderEngine;
+    const run=async()=>{
+      // Do not request permission on a timer; only the user's reconnect click may prompt.
+      if(await handle.queryPermission({mode:'readwrite'})!=='granted'){folderStatus('iCloud: engedély kell','A Könyvtár menüben engedélyezd újra a mappát.');return null;}
+      folderStatus('iCloud: ellenőrzés…');
+      const result=await engine.run(handle,{getAll,putAll});await scan();
+      if(result.waiting)folderStatus('iCloud: letöltésre vár',result.waiting+' fájl még nem elérhető. Töltsd le a mappát a Finderben.');
+      else folderStatus('iCloud: mappa naprakész','Helyi iCloud Drive-mappa: '+new Date().toLocaleTimeString('hu-HU')+' (az Apple felhőfeltöltését a Finder kezeli).');
+      return result;
+    };
+    folderJob=(async()=>{try{return await (navigator.locks?.request?navigator.locks.request('irasmuhely-icloud-folder-sync',run):run());}catch(e){folderStatus('iCloud: szinkronhiba',e.message||'A mappa elérése nem sikerült.');return null;}finally{lastFolderSync=Date.now();}})();
+    try{return await folderJob}finally{folderJob=null;}
+  }
+  function scheduleFolder(){if(!folderHandle)return;clearTimeout(folderTimer);folderTimer=setTimeout(()=>{if(folderJob){scheduleFolder();return;}syncFolder(true);},900);}
+  async function restoreFolder(){if(!folderSupported)return;folderStatus('iCloud: nincs kapcsolva');try{const saved=await loadHandle();if(!folderHandle&&saved?.kind==='directory'&&saved.name===window.IrasmuhelyFolderSync.LIBRARY){useHandle(saved);await syncFolder(true);}}catch(e){folderStatus('iCloud: újrakapcsolás kell',e.message);}}
+  async function connectFolder(){
+    // The picker is the first async operation, directly from the click handler.
+    let handle;try{handle=await window.showDirectoryPicker({mode:'readwrite',id:'irasmuhely-icloud-drive'});}catch(e){if(e.name==='AbortError')return null;throw e;}
+    if(handle.name!==window.IrasmuhelyFolderSync.LIBRARY)throw Error('Pontosan az Irasmuhely-adatok-v1 nevű mappát válaszd ki.');
+    if(!confirm('A kiválasztott mappa és az ezen a böngészőn tárolt ÖSSZES írás és melléklet egyesül. Az alkalmazás nem töröl és nem ír felül meglévő fájlokat. Csak saját, megbízható iCloud Drive-mappát kapcsolj hozzá. Folytatod?'))return null;
+    if(folderJob)await folderJob;clearTimeout(folderTimer);useHandle(handle);
+    try{await persistHandle(handle);}catch{folderStatus('iCloud: csak erre a munkamenetre','A böngésző nem tudta eltárolni a mappa engedélyét.');}
+    return await syncFolder(true);
+  }
+  async function reconnectFolder(){if(!folderHandle)throw Error('Előbb válassz mappát.');const p=await folderHandle.requestPermission({mode:'readwrite'});if(p!=='granted'){folderStatus('iCloud: engedély kell');return null;}return await syncFolder(true);}
+  async function disconnectFolder(){if(folderJob)await folderJob;clearTimeout(folderTimer);useHandle(null);try{await persistHandle(null);folderStatus('iCloud: nincs kapcsolva');}catch(e){folderStatus('iCloud: engedély visszavonása szükséges','A böngésző nem törölte a mentett mappakapcsolatot. Vond vissza a webhely fájlhozzáférését.');throw e;}}
+  if(folderButton&&folderSupported){folderButton.hidden=false;folderButton.onclick=()=>typeof leave==='function'?leave(()=>libraryDialog()):libraryDialog();}
   function send(type,value){window.receive(type,value)}
   async function scan(force=false){const all=await getAll('revisions');const parents=new Set(all.map(x=>x.parent));const leaves=all.filter(d=>!parents.has(d.rev)).sort((a,b)=>a.rev.localeCompare(b.rev));const sig=leaves.map(x=>x.rev).join(',');if(force||sig!==librarySignature){librarySignature=sig;send('library',{root:LIB,docs:leaves.map(({parent,...d})=>d),waiting:false})}}
   const bytesTo64=bytes=>{let s='';const a=new Uint8Array(bytes);for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)};
   const from64=s=>{const str=atob(s),a=new Uint8Array(str.length);for(let i=0;i<str.length;i++)a[i]=str.charCodeAt(i);return a};
   const mediaKey=file=>{if(!validID(file?.id)||!extensions.includes(file.ext))throw Error('Érvénytelen melléklet.');return file.id+'.'+file.ext};
-  async function saveMedia(file,blob){const key=mediaKey(file);await putAll({media:[{key,blob}]});return file}
+  async function saveMedia(file,blob){const key=mediaKey(file);await putAll({media:[{key,blob}]});scheduleFolder();return file}
   async function getMedia(file){const key=mediaKey(file),item=await getOne('media',key);if(!item)throw Error('A melléklet nem található ezen az eszközön. Importáld a mentését.');return item.blob}
   function pickFiles(accept,multiple=false){
     return new Promise(resolve=>{
@@ -35,7 +73,7 @@
       inp.click();
     })
   }
-  async function attachFiles(files){const prepared=[];for(const f of files){const ext=f.name.split('.').pop().toLowerCase();if(!extensions.includes(ext))throw Error('A fájltípus nem támogatott: '+ext);if(f.size>100*1024*1024)throw Error('A fájl legfeljebb 100 MB lehet.');const meta={id:uuid(),ext,name:f.name};prepared.push({meta,media:{key:mediaKey(meta),blob:new Blob([f],{type:mimetype(ext)})}})}await putAll({media:prepared.map(x=>x.media)});return prepared.map(x=>x.meta)}
+  async function attachFiles(files){const prepared=[];for(const f of files){const ext=f.name.split('.').pop().toLowerCase();if(!extensions.includes(ext))throw Error('A fájltípus nem támogatott: '+ext);if(f.size>100*1024*1024)throw Error('A fájl legfeljebb 100 MB lehet.');const meta={id:uuid(),ext,name:f.name};prepared.push({meta,media:{key:mediaKey(meta),blob:new Blob([f],{type:mimetype(ext)})}})}await putAll({media:prepared.map(x=>x.media)});scheduleFolder();return prepared.map(x=>x.meta)}
   function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000)}
   function dialog(title,content){const d=document.createElement('dialog');d.className='web-dialog';d.style.cssText='max-width:min(620px,94vw);max-height:88dvh;overflow:auto;border:1px solid #acb7ac;border-radius:12px;padding:20px;';const h=document.createElement('h2');h.textContent=title;d.append(h,content);d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);d.showModal();return d}
   function action(parent,label,fn){const b=document.createElement('button');b.textContent=label;b.style.cssText='display:block;width:100%;margin:8px 0;text-align:left;';b.onclick=fn;parent.append(b);return b}
@@ -63,13 +101,22 @@
       if(e.name.includes('Mellekletek/')&&mediaMatch&&validID(mediaMatch[1])&&extensions.includes(mediaMatch[2])){media.push({key:leaf,blob:new Blob([await e.async('arraybuffer')],{type:mimetype(mediaMatch[2])})})}
     }
     if(!records.length&&!media.length&&!calendarRows)throw Error('Nem található Írásműhely-adatkönyvtár a ZIP-ben.');
-    await putAll({revisions:records,media});if(calendarRows)mergeCalendar(calendarRows);await scan(true);return {docs:records.length,files:media.length,calendar:Boolean(calendarRows)}
+    await putAll({revisions:records,media});if(calendarRows)mergeCalendar(calendarRows);await scan(true);scheduleFolder();return {docs:records.length,files:media.length,calendar:Boolean(calendarRows)}
   }
   function libraryDialog(){
-    const body=document.createElement('div');line(body,'A programfájlok frissülnek a webtárhelyről. Az írások és mellékletek csak ezen az eszközön vannak. Automatikus iCloud-szinkron nincs; az iCloud Drive-ba mentett ZIP kézzel vihető át másik készülékre.');
+    const body=document.createElement('div');line(body,'A programfájlok frissülnek a webtárhelyről. Az írások és mellékletek alapból ezen az eszközön vannak.');
+    if(!folderSupported)line(body,'Ez a böngésző nem kínál közvetlen mappahozzáférést. Az iCloud Drive-ba mentett ZIP kézzel vihető át másik készülékre. A Macen Chrome-mal elérhető a közvetlen mappaszinkron.');
     line(body,'Készíts rendszeresen biztonsági mentést: a böngésző adatainak törlése elveszítheti a helyi könyvtárat.');
     const status=line(body,'');let busy=false;
     const run=fn=>async()=>{if(busy)return;busy=true;status.textContent='Dolgozom…';try{await fn()}catch(err){status.textContent='Hiba: '+err.message}finally{busy=false}};
+    if(folderSupported){
+      const h=document.createElement('h3');h.textContent='iCloud Drive-mappa';body.append(h);
+      line(body,'Válaszd ki a Finderben már létező Irasmuhely-adatok-v1 mappát az iCloud Drive-on belül. A böngésző és a mappa írásai és mellékletei két irányban, változatokkal egyesülnek. Nem törlünk és nem írunk felül meglevő adatfájlt. Először készíts ZIP-mentést! Az egyedileg módosított ismétlődő naptárlista egyelőre külön mentendő.');
+      line(body,folderLabel+(folderDetail?' — '+folderDetail:''));
+      const showResult=r=>{status.textContent=folderLabel+(folderDetail?' — '+folderDetail:'')+(r?' | '+r.imported+' beolvasott írásváltozat, '+r.media+' melléklet, '+r.uploaded+' új fájl a mappában.':'');};
+      action(body,'iCloud Drive-mappa kiválasztása és összekapcsolása',run(async()=>{showResult(await connectFolder());}));
+      if(folderHandle){action(body,'Mappa engedélyének megújítása',run(async()=>{showResult(await reconnectFolder());}));action(body,'Mappa szinkronizálása most',run(async()=>{showResult(await syncFolder(true));}));action(body,'Mappakapcsolat megszüntetése',run(async()=>{if(confirm('Megszünteted a mappakapcsolatot? Sem a helyi, sem az iCloud-fájlokat nem töröljük.')){await disconnectFolder();status.textContent='Mappakapcsolat megszüntetve.';}}));}
+    }
     action(body,'Biztonsági mentés letöltése (ZIP)',run(async()=>{await backup();status.textContent='A mentés elkészült. Mentsd az iCloud Drive-ba.'}));
     action(body,'Mentés vagy korábbi könyvtár importálása (ZIP)',run(async()=>{const [f]=await pickFiles('.zip,application/zip');if(!f){status.textContent='Nem választottál fájlt.';return}const result=await importBackup(f);status.textContent='Importálva: '+result.docs+' írásváltozat, '+result.files+' melléklet.'}));
     action(body,'Személyes naptár importálása (JSON)',run(async()=>{const [f]=await pickFiles('.json,application/json');if(!f){status.textContent='Nem választottál fájlt.';return}await importBackup(f);status.textContent='A személyes naptár összevonva.';if(typeof calendar==='function'&&mode==='calendar')calendar()}));
@@ -94,10 +141,10 @@
   }return value}
   window.webBridge = function(type,data){
     data ||= {}; (async()=>{switch(type){
-      case 'ready': await scan(true);break;
-      case 'refresh': await scan();break;
+      case 'ready': await scan(true);restoreFolder();break;
+      case 'refresh': await scan();syncFolder();break;
       case 'choose': libraryDialog();break;
-      case 'save': {const {root,parent,seq,...doc}=data;if(!validID(doc.doc)||!(parent==='start'||validID(parent)))throw Error('Érvénytelen írás.');const rev=uuid();await putAll({revisions:[{...doc,rev,parent,updated:new Date().toISOString()}]});send('saved',{doc:doc.doc,rev,seq});await scan();break}
+      case 'save': {const {root,parent,seq,...doc}=data;if(!validID(doc.doc)||!(parent==='start'||validID(parent)))throw Error('Érvénytelen írás.');const rev=uuid();await putAll({revisions:[{...doc,rev,parent,updated:new Date().toISOString()}]});send('saved',{doc:doc.doc,rev,seq});await scan();scheduleFolder();break}
       case 'spell': send('spell',{version:data.version,available:false,hits:[]});break;
       case 'openLink': {const u=new URL(data.url);if(!['http:','https:'].includes(u.protocol))throw Error('Érvénytelen hivatkozás.');window.open(u.href,'_blank','noopener,noreferrer');break}
       case 'media': try{const value=await media(data);window.mediaReply({ticket:data.ticket,value,error:''})}catch(err){window.mediaReply({ticket:data.ticket,error:err.message})}break;
@@ -107,5 +154,5 @@
       case 'finish':break;
     }})().catch(err=>send('error',err.message||'Ismeretlen hiba.'));
   };
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')try{if(typeof flush==='function')flush()}catch{}});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')try{if(typeof flush==='function')flush()}catch{}else syncFolder()});
 })();
